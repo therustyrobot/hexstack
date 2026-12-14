@@ -180,7 +180,7 @@ export function mountApp(root: HTMLElement): void {
     // Undo is always visible; it just disables when there's nothing to undo.
     undoBtn.disabled = !canUndo(game);
     overlayUndo.disabled = !canUndo(game);
-    soundBtn.textContent = sound.enabled ? 'Sound: On' : 'Sound: Off';
+    soundBtn.textContent = sound.enabled ? 'Sound On' : 'Sound Off';
   }
 
   function relayout(): void {

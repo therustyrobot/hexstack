@@ -23,12 +23,16 @@ import {
  * Game plus the events that happened, in resolution order, so the view
  * can animate exactly what the logic did.
  *
- * Merge rule: the placed pile is the collector. Neighboring piles whose
- * top color matches the collector's top color flow their whole top run
- * into it. When the collector's top run reaches COMPLETE_AT it clears
- * and scores; the color exposed underneath becomes the new top and can
- * pull from neighbors again — that's the chain. Resolution repeats
- * until nothing merges and nothing completes.
+ * Merge rule: whenever adjacent piles share a top color, they merge —
+ * anywhere on the board, not just around the placed pile. After each
+ * placement, resolution runs to a global fixpoint: repeatedly merge an
+ * adjacent matching pair (the larger top run collects; ties go to the
+ * most recently placed/changed pile), and when no pair matches, clear
+ * any top run of COMPLETE_AT or more, scoring it. Clearing exposes the
+ * color underneath, which may match a neighbor and merge again — that's
+ * the chain, and it earns CHAIN_BONUS per step past the first
+ * completion. Resolution ends only when no adjacent tops match and no
+ * run is completable, so matching columns never sit unmerged.
  *
  * Undo: place() snapshots the exact pre-placement state (board, tray,
  * hold, score, generator RNG, status). undo() restores it wholesale —
@@ -84,12 +88,25 @@ export function newGame(levelIndex: number, seed: number): Game {
   };
 
   // Pre-occupy a fraction of cells. Generating against the growing
-  // board clusters matching tops, so early placements have targets.
+  // board biases tops toward colors already in play, so early
+  // placements have targets — but a prefilled pile never starts with a
+  // top color matching an occupied neighbor, so the board begins at
+  // the merge fixpoint instead of cascading on the first placement.
   const cells = rng.shuffle([...params.shape]);
   const prefillCount = Math.round(params.shape.length * params.prefillRatio);
   for (let i = 0; i < prefillCount; i++) {
     const cell = cells[i]!;
-    board[cellKey(cell)] = dealPile(rng, genContext(state));
+    const neighborTops = new Set(
+      neighbors(cell)
+        .map((n) => board[cellKey(n)])
+        .filter((p): p is Pile => !!p && p.chips.length > 0)
+        .map((p) => topColor(p)),
+    );
+    let pile = dealPile(rng, genContext(state));
+    for (let attempt = 0; attempt < 12 && neighborTops.has(topColor(pile)); attempt++) {
+      pile = dealPile(rng, genContext(state));
+    }
+    board[cellKey(cell)] = pile;
   }
 
   for (let i = 0; i < state.tray.length; i++) {
@@ -110,6 +127,23 @@ export function canPlace(state: GameState, source: Source, cell: Axial): boolean
   return key in state.board && state.board[key] === null;
 }
 
+/**
+ * Resolve the board to a fixpoint after a placement: merge adjacent
+ * matching top colors anywhere on the board until none remain, clearing
+ * completable runs (which may expose new matches) along the way.
+ *
+ * Deterministic ordering, so animation and tests are stable:
+ * - Pair choice: prefer a pair touching the most recently changed pile
+ *   (the placed pile first), then the larger combined top run, then
+ *   shape order.
+ * - Collector choice within a pair: the larger top run collects; ties
+ *   go to the most recently changed pile, then shape order.
+ * - Merges resolve before completions, so a run that can still grow by
+ *   merging does; completions then clear most-recent first.
+ *
+ * Termination: every merge removes one color segment from the board
+ * (the donor's top run) and every completion removes one too.
+ */
 function resolveMerges(
   state: GameState,
   placed: Axial,
@@ -117,53 +151,126 @@ function resolveMerges(
 ): { completions: number } {
   let chain = 0;
   let completions = 0;
+  const shape = state.params.shape;
+  const order = new Map(shape.map((c, i) => [cellKey(c), i]));
+  // Recency of last change per cell; higher = more recent.
+  const recency = new Map<string, number>();
+  let tick = 0;
+  recency.set(cellKey(placed), ++tick);
+  const recent = (key: string) => recency.get(key) ?? 0;
 
   for (;;) {
-    const collector = state.board[cellKey(placed)];
-    if (!collector || collector.chips.length === 0) break;
-    const color = topColor(collector)!;
-
-    // Pull matching top runs from every neighbor, in direction order.
-    let merged = false;
-    for (const n of neighbors(placed)) {
-      const neighbor = state.board[cellKey(n)];
-      if (!neighbor || neighbor.chips.length === 0) continue;
-      if (topColor(neighbor) !== color) continue;
-      const count = topRun(neighbor);
-      neighbor.chips.length -= count;
-      for (let i = 0; i < count; i++) collector.chips.push(color);
-      if (neighbor.chips.length === 0) state.board[cellKey(n)] = null;
-      events.push({ type: 'merge', from: n, to: placed, color, count });
-      merged = true;
-    }
-    if (merged) continue;
-
-    // Nothing left to pull: complete if the top run is big enough.
-    const run = topRun(collector);
-    if (run >= COMPLETE_AT) {
-      collector.chips.length -= run;
-      const points = run + chain * CHAIN_BONUS;
-      state.score += points;
-      events.push({
-        type: 'complete',
-        cell: placed,
-        color,
-        count: run,
-        points,
-        chain,
-      });
-      chain++;
-      completions++;
-      if (collector.chips.length === 0) {
-        state.board[cellKey(placed)] = null;
-        break;
+    // Find the best adjacent pair sharing a top color.
+    let best: {
+      a: Axial;
+      b: Axial;
+      color: number;
+      rank: [number, number, number, number];
+    } | null = null;
+    for (const cell of shape) {
+      const pile = state.board[cellKey(cell)];
+      if (!pile || pile.chips.length === 0) continue;
+      const color = topColor(pile)!;
+      for (const n of neighbors(cell)) {
+        const nKey = cellKey(n);
+        // Each unordered pair once; skip off-board neighbors.
+        if ((order.get(nKey) ?? -1) <= order.get(cellKey(cell))!) continue;
+        const neighbor = state.board[nKey];
+        if (!neighbor || neighbor.chips.length === 0) continue;
+        if (topColor(neighbor) !== color) continue;
+        const rank: [number, number, number, number] = [
+          Math.max(recent(cellKey(cell)), recent(nKey)),
+          topRun(pile) + topRun(neighbor),
+          -order.get(cellKey(cell))!,
+          -order.get(nKey)!,
+        ];
+        if (!best || compareRank(rank, best.rank) > 0) {
+          best = { a: cell, b: n, color, rank };
+        }
       }
-      continue; // exposed color may merge or complete again
     }
-    break;
+
+    if (best) {
+      const { a, b, color } = best;
+      const pileA = state.board[cellKey(a)]!;
+      const pileB = state.board[cellKey(b)]!;
+      const runA = topRun(pileA);
+      const runB = topRun(pileB);
+      // Larger top run collects; tie -> most recently changed; then shape order.
+      const aCollects =
+        runA !== runB
+          ? runA > runB
+          : recent(cellKey(a)) !== recent(cellKey(b))
+            ? recent(cellKey(a)) > recent(cellKey(b))
+            : order.get(cellKey(a))! < order.get(cellKey(b))!;
+      const collectorCell = aCollects ? a : b;
+      const donorCell = aCollects ? b : a;
+      const collector = aCollects ? pileA : pileB;
+      const donor = aCollects ? pileB : pileA;
+      const count = topRun(donor);
+      donor.chips.length -= count;
+      for (let i = 0; i < count; i++) collector.chips.push(color);
+      if (donor.chips.length === 0) state.board[cellKey(donorCell)] = null;
+      events.push({
+        type: 'merge',
+        from: donorCell,
+        to: collectorCell,
+        color,
+        count,
+      });
+      recency.set(cellKey(collectorCell), ++tick);
+      // The donor's newly exposed top is the freshest change.
+      recency.set(cellKey(donorCell), ++tick);
+      continue;
+    }
+
+    // No matching pair anywhere: clear a completable run, if any.
+    let target: { cell: Axial; rank: [number, number, number] } | null = null;
+    for (const cell of shape) {
+      const pile = state.board[cellKey(cell)];
+      if (!pile || pile.chips.length === 0) continue;
+      const run = topRun(pile);
+      if (run < COMPLETE_AT) continue;
+      const rank: [number, number, number] = [
+        recent(cellKey(cell)),
+        run,
+        -order.get(cellKey(cell))!,
+      ];
+      if (!target || compareRank(rank, target.rank) > 0) {
+        target = { cell, rank };
+      }
+    }
+    if (!target) break;
+
+    const pile = state.board[cellKey(target.cell)]!;
+    const color = topColor(pile)!;
+    const run = topRun(pile);
+    pile.chips.length -= run;
+    const points = run + chain * CHAIN_BONUS;
+    state.score += points;
+    events.push({
+      type: 'complete',
+      cell: target.cell,
+      color,
+      count: run,
+      points,
+      chain,
+    });
+    chain++;
+    completions++;
+    if (pile.chips.length === 0) state.board[cellKey(target.cell)] = null;
+    recency.set(cellKey(target.cell), ++tick);
+    // Loop: the exposed color may match a neighbor.
   }
 
   return { completions };
+}
+
+function compareRank(a: readonly number[], b: readonly number[]): number {
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]! !== b[i]!) return a[i]! - b[i]!;
+  }
+  return 0;
 }
 
 export function place(

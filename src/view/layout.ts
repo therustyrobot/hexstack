@@ -40,11 +40,6 @@ export function computeLayout(
   height: number,
   shape: Axial[],
 ): Layout {
-  // Board occupies the top ~68% of the canvas; tray row below.
-  const boardAreaH = height * 0.64;
-  const trayAreaY = boardAreaH;
-  const trayAreaH = height - boardAreaH;
-
   // Unit-size bounds of the shape (hex centers plus one hex of margin).
   let minX = Infinity;
   let maxX = -Infinity;
@@ -60,21 +55,27 @@ export function computeLayout(
   const unitW = maxX - minX + SQRT3; // + hex width
   const unitH = maxY - minY + 2.6; // + hex height and pile-stack headroom
 
-  const pad = 10;
+  // Tray: hold slot on the left, three tray slots to its right. Compact
+  // circles; the board (width-bound on phones) gets everything else.
+  const slotRadius = Math.min(width / 10.4, 42);
+  const trayH = slotRadius * 2 + 24; // circles + HOLD label
+  const gap = 8;
+
+  const pad = 4;
   const hexSize = Math.min(
     (width - pad * 2) / unitW,
-    (boardAreaH - pad) / unitH,
-    58,
+    (height - trayH - gap) / unitH,
+    64,
   );
   const boardW = unitW * hexSize;
   const boardH = unitH * hexSize;
+  // Center the board + tray block vertically as one unit, so reclaiming
+  // header/footer space grows the board instead of opening dead gaps.
+  const blockTop = Math.max(0, (height - (boardH + gap + trayH)) / 2);
   const originX = (width - boardW) / 2 - minX * hexSize + (SQRT3 / 2) * hexSize;
-  const originY =
-    (boardAreaH - boardH) / 2 - minY * hexSize + 1.55 * hexSize;
+  const originY = blockTop - minY * hexSize + 1.55 * hexSize;
 
-  // Tray: hold slot on the left, three tray slots to its right.
-  const slotRadius = Math.min(width / 8.6, trayAreaH / 2.35, 52);
-  const trayY = trayAreaY + trayAreaH / 2 + slotRadius * 0.12;
+  const trayY = blockTop + boardH + gap + slotRadius;
   const centersX = [0.15, 0.395, 0.63, 0.865].map((f) => f * width);
   const holdSlot: Slot = {
     center: { x: centersX[0]!, y: trayY },

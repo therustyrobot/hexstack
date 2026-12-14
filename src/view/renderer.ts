@@ -151,7 +151,7 @@ export function drawPile(
     const run = topRun(pile);
     const bx = cx + R * 0.78;
     const by = topY - R * 0.62;
-    const br = Math.max(10, hexSize * 0.3);
+    const br = Math.max(10.5, hexSize * 0.3);
     ctx.beginPath();
     ctx.arc(bx, by, br, 0, Math.PI * 2);
     ctx.fillStyle = '#fffdf7';

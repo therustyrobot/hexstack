@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { canUndo, place, swapHold, undo } from '../src/core/game';
-import { hexagonShape } from '../src/core/hex';
-import { cellKey } from '../src/core/types';
-import { makeGame, pileOf } from './helpers';
+import { coloredBoard, makeGame, pileOf } from './helpers';
 
 /**
  * Aaron's requirement: a free, single-move undo for accidental
@@ -50,13 +48,13 @@ describe('undo', () => {
   });
 
   it('works from the lost state (accidental game-ending placement)', () => {
-    const shape = hexagonShape(2);
-    const board: Record<string, ReturnType<typeof pileOf>> = {};
-    for (const cell of shape) {
-      if (cell.q === 0 && cell.r === 0) continue;
-      board[cellKey(cell)] = pileOf([2, 3]);
-    }
-    const game = makeGame({ board, tray: [pileOf([1, 3]), null, null] });
+    // Proper 3-coloring so no adjacent tops auto-merge; the old version
+    // used green tops everywhere, which only stayed put under the old
+    // placed-pile-only merge rule.
+    const game = makeGame({
+      board: coloredBoard(),
+      tray: [pileOf([0, 3]), null, null], // center neighbors are colors 1 and 2
+    });
     const before = structuredClone(game.state);
 
     const { game: lost } = place(game, { kind: 'tray', index: 0 }, { q: 0, r: 0 });

@@ -7,6 +7,22 @@ import {
   type Pile,
 } from '../src/core/types';
 
+/**
+ * Board filled (except center) with a proper 3-coloring — (q + 2r) mod 3
+ * changes across every hex edge — so no adjacent tops match and nothing
+ * auto-merges. For full-board win/lose setups.
+ */
+export function coloredBoard(
+  except: Record<string, Pile> = {},
+): Record<string, Pile> {
+  const board: Record<string, Pile> = {};
+  for (const cell of hexagonShape(2)) {
+    if (cell.q === 0 && cell.r === 0) continue;
+    board[cellKey(cell)] = pileOf([(((cell.q + 2 * cell.r) % 3) + 3) % 3, 3]);
+  }
+  return { ...board, ...except };
+}
+
 /** Build a pile from [color, count] runs, bottom first. */
 export function pileOf(...runs: [number, number][]): Pile {
   const chips: number[] = [];

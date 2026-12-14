@@ -61,8 +61,10 @@ describe('generator', () => {
     for (let i = 0; i < n; i++) {
       if (topColor(dealPile(rng, context)) === 2) matches++;
     }
-    // Uniform would be 25%; bias should push this far above.
-    expect(matches / n).toBeGreaterThan(0.4);
+    // Uniform would be 25%; bias should push this clearly above.
+    // (Threshold lowered from 0.4 when base bias was cut for the
+    // global-merge retune; expected rate is ~0.39.)
+    expect(matches / n).toBeGreaterThan(0.34);
   });
 
   it('eases off multi-color piles when the board is tight', () => {

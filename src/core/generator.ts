@@ -25,9 +25,9 @@ export interface GenContext {
   sinceCompletion: number;
 }
 
-const SIZE_WEIGHTS = [0.3, 0.36, 0.22, 0.09, 0.03]; // sizes 3..7
-const COLOR_COUNT_WEIGHTS = [0.38, 0.42, 0.2]; // 1, 2, 3 colors
-const COLOR_COUNT_WEIGHTS_TIGHT = [0.6, 0.32, 0.08];
+const SIZE_WEIGHTS = [0.5, 0.32, 0.12, 0.04, 0.02]; // sizes 3..7
+const COLOR_COUNT_WEIGHTS = [0.24, 0.44, 0.32]; // 1, 2, 3 colors
+const COLOR_COUNT_WEIGHTS_TIGHT = [0.44, 0.42, 0.14];
 
 function clamp01(x: number): number {
   return Math.min(1, Math.max(0, x));
@@ -36,8 +36,8 @@ function clamp01(x: number): number {
 /** Probability the dealt top color is drawn from board tops. */
 export function biasStrength(ctx: GenContext): number {
   const tightness = 1 - ctx.freeCells / Math.max(1, ctx.totalCells);
-  const streakHelp = Math.min(0.15, ctx.sinceCompletion * 0.02);
-  return clamp01(0.15 + 0.35 * tightness + streakHelp);
+  const streakHelp = Math.min(0.1, ctx.sinceCompletion * 0.015);
+  return clamp01(0.08 + 0.28 * tightness + streakHelp);
 }
 
 function pickTopColor(rng: Rng, ctx: GenContext): ColorId {
@@ -66,7 +66,7 @@ function splitRuns(rng: Rng, total: number, runs: number): number[] {
   let remaining = total - runs;
   while (remaining > 0) {
     // Top run (last) gets extra weight so merges complete sooner.
-    const weights = parts.map((_, i) => (i === runs - 1 ? 1.6 : 1));
+    const weights = parts.map((_, i) => (i === runs - 1 ? 1.35 : 1));
     parts[rng.weighted(weights)]!++;
     remaining--;
   }
